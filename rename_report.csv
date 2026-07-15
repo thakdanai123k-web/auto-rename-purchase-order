@@ -1,0 +1,74 @@
+import os
+import re
+import csv
+import pytesseract
+from pdf2image import convert_from_path
+
+# ==========================
+# ตั้งค่า
+# ==========================
+FOLDER = r"Y:\Scan\1IP-6812"
+pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+POPPLER_PATH = r"C:\Program Files\poppler-26.02.0\Library\bin"
+
+# ตั้งชื่อไฟล์รายงาน
+LOG_FILE = os.path.join(FOLDER, "rename_report.csv")
+
+# ==========================
+
+files = [f for f in os.listdir(FOLDER) if f.lower().endswith(".pdf")]
+print(f"พบไฟล์ทั้งหมด {len(files)} ไฟล์\n")
+
+# เปิดไฟล์ CSV เพื่อเตรียมเขียนรายงาน
+with open(LOG_FILE, mode='w', newline='', encoding='utf-8-sig') as file:
+    writer = csv.writer(file)
+    writer.writerow(['ชื่อไฟล์ต้นฉบับ', 'สถานะ', 'ชื่อไฟล์ใหม่', 'ข้อความที่ OCR อ่านได้'])
+
+    for filename in files:
+        if re.match(r'^[A-Za-z1]IP-\d{4}-\d{3}', filename):
+            continue 
+
+        pdf_path = os.path.join(FOLDER, filename)
+        print("=" * 60)
+        print(f"กำลังประมวลผลไฟล์ : {filename}")
+
+        try:
+            image = convert_from_path(
+                pdf_path, dpi=300, first_page=1, last_page=1, poppler_path=POPPLER_PATH
+            )[0]
+
+            width, height = image.size
+            crop = image.crop((int(width * 0.62), int(height * 0.03), width, int(height * 0.22)))
+
+            gray = crop.convert('L')
+            bw_image = gray.point(lambda x: 0 if x < 200 else 255, '1')
+
+            custom_config = r'--oem 3 --psm 6'
+            text = pytesseract.image_to_string(bw_image, lang='eng', config=custom_config).strip()
+
+            match = re.search(r'[A-Za-z1]IP-\d{4}-\d{3}', text)
+
+            if match:
+                raw_match = match.group(0)
+                clean_name = re.sub(r'^.', '1', raw_match)
+                new_name = f"{clean_name}.pdf"
+                new_path = os.path.join(FOLDER, new_name)
+                
+                if not os.path.exists(new_path):
+                    os.rename(pdf_path, new_path)
+                    print(f"--> [สำเร็จ] เปลี่ยนเป็น : {new_name}")
+                    writer.writerow([filename, 'สำเร็จ', new_name, text])
+                else:
+                    print(f"--> [ข้าม] มีไฟล์ {new_name} อยู่แล้ว")
+                    writer.writerow([filename, 'ข้าม (มีไฟล์อยู่แล้ว)', new_name, text])
+
+            else:
+                print("--> [ล้มเหลว] ไม่พบรูปแบบเลข NO.")
+                writer.writerow([filename, 'ล้มเหลว (หาไม่เจอ)', '-', text])
+
+        except Exception as e:
+            print("--> [ERROR] เกิดข้อผิดพลาด :", e)
+            writer.writerow([filename, 'ERROR', '-', str(e)])
+
+print("\n" + "=" * 60)
+print(f"ประมวลผลเสร็จสิ้น! ดูสรุปรายงานได้ที่ไฟล์: {LOG_FILE}")
